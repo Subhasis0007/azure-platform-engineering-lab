@@ -23,3 +23,9 @@ Define success rate and latency objectives against the product API; exclude heal
 ## Safety
 
 This lab uses ephemeral localhost ports by default and never provisions cloud infrastructure. Optional container runs expose only loopback. The demo exits and closes its endpoints even on failure. No secrets, tokens or real personal data are needed.
+
+## Alert-driven rollback layer
+
+Prometheus scrapes a release-aware business probe and evaluates a sustained-failure rule. Alertmanager delivers firing and resolved notifications to an internal receiver authenticated with an ephemeral bearer token. The receiver reads exactly one Service and atomically tests its resourceVersion, release generation, previous and active selectors before patching the route and persistent rollback-generation annotation. Duplicate events after a restart are safe because idempotency state resides on the Service. Stale events from older release generations are acknowledged without mutation. Only the named receiver ServiceAccount may patch the single stable Service; the exporter ServiceAccount may read it, but not write it.
+
+This experiment uses fast alert intervals and a deliberately faulty candidate. It demonstrates control-loop behavior, not a production SLO or multi-tenant security boundary. Internal HTTP is acceptable only within this single-user ephemeral lab; production needs TLS/mTLS, network policies, monitoring of webhook errors, durable audit logs, and reviewed rollout ownership.

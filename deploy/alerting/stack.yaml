@@ -1,0 +1,424 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: titan-release-exporter
+  namespace: titan-release
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: titan-release-exporter
+  namespace: titan-release
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["titan-stable"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: titan-release-exporter
+  namespace: titan-release
+subjects:
+  - kind: ServiceAccount
+    name: titan-release-exporter
+    namespace: titan-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: titan-release-exporter
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-release-exporter
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-release-exporter
+  template:
+    metadata:
+      labels:
+        app: titan-release-exporter
+    spec:
+      serviceAccountName: titan-release-exporter
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: titan-workload:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "titan.alerting"]
+          args: ["exporter"]
+          ports:
+            - name: http
+              containerPort: 9091
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 30m
+              memory: 48Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-release-exporter
+  namespace: titan-release
+spec:
+  selector:
+    app: titan-release-exporter
+  ports:
+    - port: 9091
+      targetPort: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: titan-rollback-receiver
+  namespace: titan-release
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: titan-rollback-receiver
+  namespace: titan-release
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["titan-stable"]
+    verbs: ["get","patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: titan-rollback-receiver
+  namespace: titan-release
+subjects:
+  - kind: ServiceAccount
+    name: titan-rollback-receiver
+    namespace: titan-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: titan-rollback-receiver
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-rollback-receiver
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-rollback-receiver
+  template:
+    metadata:
+      labels:
+        app: titan-rollback-receiver
+    spec:
+      serviceAccountName: titan-rollback-receiver
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: receiver
+          image: titan-workload:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "titan.alerting"]
+          args: ["receiver"]
+          ports:
+            - name: http
+              containerPort: 9091
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 30m
+              memory: 48Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: webhook-auth
+              mountPath: /var/run/titan-auth
+              readOnly: true
+      volumes:
+        - name: webhook-auth
+          secret:
+            secretName: titan-alert-auth
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-rollback-receiver
+  namespace: titan-release
+spec:
+  selector:
+    app: titan-rollback-receiver
+  ports:
+    - port: 9091
+      targetPort: http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: titan-release-prometheus
+  namespace: titan-release
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 2s
+      evaluation_interval: 2s
+    rule_files:
+      - /etc/prometheus/alerts.yml
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ["titan-alertmanager:9093"]
+    scrape_configs:
+      - job_name: titan-release-exporter
+        scrape_timeout: 2s
+        static_configs:
+          - targets: ["titan-release-exporter:9091"]
+      - job_name: titan-rollback-receiver
+        static_configs:
+          - targets: ["titan-rollback-receiver:9091"]
+  alerts.yml: |
+    groups:
+      - name: titan-release
+        rules:
+          - alert: TitanReleaseBusinessFailure
+            expr: titan_release_probe_success == 0
+            for: 4s
+            labels:
+              severity: critical
+            annotations:
+              summary: Active release failed the stable product probe
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: titan-alertmanager
+  namespace: titan-release
+data:
+  alertmanager.yml: |
+    route:
+      receiver: titan-rollback
+      group_by: ["alertname", "generation", "revision", "namespace"]
+      group_wait: 8s
+      group_interval: 2s
+      repeat_interval: 30s
+    receivers:
+      - name: titan-rollback
+        webhook_configs:
+          - url: http://titan-rollback-receiver:9091/alerts
+            send_resolved: true
+            http_config:
+              authorization:
+                type: Bearer
+                credentials_file: /var/run/titan-auth/token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-release-prometheus
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-release-prometheus
+  template:
+    metadata:
+      labels:
+        app: titan-release-prometheus
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.2.1
+          args: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=1h"]
+          ports:
+            - containerPort: 9090
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+              readOnly: true
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: titan-release-prometheus
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-release-prometheus
+  namespace: titan-release
+spec:
+  selector:
+    app: titan-release-prometheus
+  ports:
+    - port: 9090
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-alertmanager
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-alertmanager
+  template:
+    metadata:
+      labels:
+        app: titan-alertmanager
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.28.1
+          args: ["--config.file=/etc/alertmanager/alertmanager.yml","--storage.path=/alertmanager","--cluster.listen-address="]
+          ports:
+            - containerPort: 9093
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+              readOnly: true
+            - name: data
+              mountPath: /alertmanager
+            - name: webhook-auth
+              mountPath: /var/run/titan-auth
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: titan-alertmanager
+        - name: data
+          emptyDir: {}
+        - name: webhook-auth
+          secret:
+            secretName: titan-alert-auth
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-alertmanager
+  namespace: titan-release
+spec:
+  selector:
+    app: titan-alertmanager
+  ports:
+    - port: 9093
+      targetPort: http

@@ -79,9 +79,33 @@ Only remove the lab when you are done, with `kind delete cluster --name titan-re
 
 **Verification status:** the Python drill and tests are verified locally. Kubernetes, Docker and Prometheus execution require their tools; do not label this cluster path as tested until its own drill passes.
 
+## Real Prometheus → Alertmanager → guarded rollback
+
+```sh
+make alert-up
+make alert-demo
+```
+
+This optional layer runs actual Prometheus and Alertmanager in the dedicated kind cluster. The exporter probes the stable business endpoint at scrape time and labels the current release generation. Prometheus evaluates a sustained-failure rule; Alertmanager sends an authenticated webhook. The receiver atomically restores the previous selector and records the rollback generation in a Service annotation. A delayed alert from an earlier generation or a duplicate notification cannot change the route.
+
+The drill checks service-scoped RBAC, successful Prometheus scrapes, unauthorized request rejection, an actual firing Prometheus alert, Alertmanager delivery, one rollback, business recovery, resolved notification, and authenticated duplicate/stale rejection. Evidence: `artifacts/alertmanager-release-evidence.json`.
+
+The webhook Secret is randomly generated in-cluster at setup and is never committed or written to output. Only Alertmanager and the receiver mount it. This lab uses internal ClusterIP HTTP with a bearer token; production must use TLS/mTLS and stronger network isolation. The receiver may patch only `service/titan-stable`; the exporter may only read it. Alert thresholds are intentionally short for a deterministic drill, not production SLOs.
+
+```mermaid
+flowchart LR
+    P["Prometheus"] -->|scrape| E["Business probe exporter"]
+    E -->|HTTP product probe| S["Stable Service"]
+    E -->|read generation| K["Kubernetes API"]
+    P -->|firing/resolved alert| A["Alertmanager"]
+    A -->|Bearer-authenticated webhook| R["Rollback receiver"]
+    R -->|CAS patch active selector + rollback ID| K
+    K --> S
+```
+
 ## Continuous verification
 
-The GitHub Actions workflow runs local unit/integration checks plus the separate kind cluster release drill on pull requests and main pushes. It uses read-only repository permissions, a pinned checkout action, a pinned kind build and a checksum-verified kubectl binary. Both jobs write evidence to their run summaries; a green local job does not imply a green cluster job.
+The GitHub Actions workflow runs local unit/integration checks, a separate kind cluster release drill, and the real Prometheus/Alertmanager webhook drill on pull requests and main pushes. It uses read-only repository permissions, a pinned checkout action, a pinned kind build and a checksum-verified kubectl binary. Both jobs write evidence to their run summaries; a green local job does not imply a green cluster job.
 
 ## Roadmap and exit criteria
 
