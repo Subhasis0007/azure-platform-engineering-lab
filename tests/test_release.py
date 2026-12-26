@@ -56,6 +56,14 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ReleaseController(self.blue, threshold=0)
 
+    def test_workload_metrics_are_bounded(self):
+        get(self.blue.url + "/api/v1/products/42")
+        get(self.blue.url + "/arbitrary-caller-input")
+        body = get(self.blue.url + "/metrics").body
+        self.assertIn(b'titan_workload_http_requests_total{route="/api/v1/products/42",code="200"} 1', body)
+        self.assertIn(b'route="/other",code="404"', body)
+        self.assertNotIn(b"arbitrary-caller-input", body)
+
     def test_unknown_path_is_not_a_proxy(self):
         self.assertEqual(get(self.stable + "/unknown").code, 404)
 

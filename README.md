@@ -54,12 +54,37 @@ curl http://127.0.0.1:8080/api/v1/products/42
 
 The image runs the workload as a non-root user. The release drill above runs in Python with actual HTTP, and **is not a Kubernetes, Azure, Jenkins, Prometheus-server, or production-scale validation**. The local controller's alert is a synthetic threshold, not an Alertmanager notification.
 
+## Dedicated kind Kubernetes deployment
+
+Optional second layer; requires Docker, kind, kubectl and an internet connection for initial image pulls. It operates only on the explicitly named `kind-titan-release` context and never changes a remote cloud cluster.
+
+```sh
+make kind-up
+make kind-demo
+make kind-status
+```
+
+The cluster manifest runs blue and green with two replicas, unready red with one replica, and an HTTP probe workload. It sets non-root containers, resource boundaries, readiness/liveness checks, and a stable ClusterIP Service. The drill verifies bad red readiness and then uses a resource-version guarded Service selector patch to promote green. A real in-cluster product probe detects three sustained 503s and restores blue with a guarded patch. The resulting `artifacts/kind-release-evidence.json` is separate from the local drill results.
+
+Run `make kind-monitoring` to provision an optional Prometheus instance and scrape the HTTP workload metrics, then:
+
+```sh
+kubectl --context kind-titan-release -n titan-release port-forward svc/titan-prometheus 9090:9090
+# http://localhost:9090 ; try titan_workload_http_requests_total
+```
+
+This starter scrape uses service-level targets (not per-pod Kubernetes discovery). It makes no Alertmanager delivery claim. To access the stable API interactively, use the probe workload or port-forward; a port-forward session remains pinned to a single pod, so do not use it to verify a selector switch. The in-cluster probe verifies real Service routing.
+
+Only remove the lab when you are done, with `kind delete cluster --name titan-release`. There is no automatic deletion.
+
+**Verification status:** the Python drill and tests are verified locally. Kubernetes, Docker and Prometheus execution require their tools; do not label this cluster path as tested until its own drill passes.
+
 ## Roadmap and exit criteria
 
 | Milestone | Deliverable | Exit criterion |
 |---|---|---|
 | 1 | Local release and failure loop | Bad preview rejected, late fault triggers one rollback, successful recovery verified |
-| 2 | kind + container workload | Deployment/Service switching, RBAC, health and recovery tests under real Kubernetes |
+| 2 | kind + container workloads | Deployment/Service switching and real cluster probe/rollback evidence; controller RBAC remains a target |
 | 3 | CI/CD and GitOps | Reproducible build, image scanning, deployment promotion, rollback and evidence artifacts |
 | 4 | Observability | Prometheus alert rules, Alertmanager routing, traces, logs, SLO/error budget |
 | 5 | Stateful workloads | PostgreSQL/Redis resilience, queued events, backup and recovery evidence |

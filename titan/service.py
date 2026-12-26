@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import argparse
+from collections import Counter
 import json
 import threading
 from urllib.error import HTTPError, URLError
@@ -59,8 +60,24 @@ def workload(revision, mode="healthy"):
     if mode not in ("healthy", "unready", "latent-fault"):
         raise ValueError("unknown mode")
 
+    counts, lock = Counter(), threading.Lock()
+
     class Workload(Handler):
+        def respond(self, code, body, content_type="application/json"):
+            if self.path != "/metrics":
+                route = self.path if self.path in PATHS else "/other"
+                with lock:
+                    counts[(route, code)] += 1
+            super().respond(code, body, content_type)
+
         def do_GET(self):
+            if self.path == "/metrics":
+                with lock:
+                    lines = ["# TYPE titan_workload_http_requests_total counter"]
+                    for (route, code), count in sorted(counts.items()):
+                        lines.append(f'titan_workload_http_requests_total{{route="{route}",code="{code}"}} {count}')
+                self.respond(200, ("\n".join(lines) + "\n").encode(), "text/plain; version=0.0.4")
+                return
             payload = {"revision": revision}
             if self.path == "/healthz":
                 self.json(200, {**payload, "status": "alive"})

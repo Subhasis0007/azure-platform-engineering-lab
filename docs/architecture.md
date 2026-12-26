@@ -12,9 +12,9 @@
 
 The workload and gateway exchange actual HTTP over localhost. The release controller is a local deterministic lab and does not impersonate Kubernetes, Prometheus, Azure Monitor or Alertmanager. The fault injection is explicit in the test workload; no remote service is targeted. Production topology, real cloud resilience and high-volume traffic remain separate milestones.
 
-## Kubernetes next step
+## Kubernetes layer and next step
 
-Package the workload image in a multi-stage build with a locked digest, deploy blue and green independently, set distinct Service selectors, and protect the control path with least-privilege RBAC. Perform selector changes with compare-and-set and keep known-good replicas alive. A release-scoped Alertmanager receiver should authenticate the event, deduplicate repeated notifications and confirm the expected generation before rollback. Attach a real cluster CI run and a redacted evidence timeline before marking this step complete.
+The dedicated kind manifests and controller script are included for actual Service selector switching; their runtime evidence is separate from localhost HTTP evidence. In the next iteration, package the workload image in a multi-stage build with a locked digest, deploy blue and green independently, set distinct Service selectors, and protect the control path with least-privilege RBAC. Perform selector changes with compare-and-set and keep known-good replicas alive. A release-scoped Alertmanager receiver should authenticate the event, deduplicate repeated notifications and confirm the expected generation before rollback. Attach a real cluster CI run and a redacted evidence timeline before marking this step complete.
 
 ## SLO next step
 
