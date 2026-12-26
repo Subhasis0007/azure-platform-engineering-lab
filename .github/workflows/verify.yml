@@ -26,7 +26,7 @@ jobs:
 
   kind-release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned kind and kubectl
@@ -46,11 +46,19 @@ jobs:
         run: make kind-up
       - name: Execute actual Kubernetes Service rollback drill
         run: make kind-demo
+      - name: Deploy real Prometheus and Alertmanager release stack
+        run: bash scripts/alert-up.sh
+      - name: Verify authenticated Alertmanager rollback and stale-event protection
+        run: make alert-demo
       - name: Publish evidence in run summary
         run: |
           echo '### Kubernetes release drill' >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat artifacts/kind-release-evidence.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo '### Prometheus and Alertmanager release drill' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/alertmanager-release-evidence.json >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Inspect lab status on failure
         if: failure()
