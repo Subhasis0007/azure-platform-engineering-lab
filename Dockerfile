@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY --chown=10001:10001 titan/ titan/
+USER 10001:10001
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+EXPOSE 8080
+ENTRYPOINT ["python", "-m", "titan.service"]

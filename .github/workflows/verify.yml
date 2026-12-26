@@ -1,0 +1,63 @@
+name: TITAN verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Test and run localhost release drill
+        run: make all
+      - name: Publish evidence in run summary
+        run: |
+          echo '### Local HTTP release drill' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/release-evidence.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  kind-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned kind and kubectl
+        run: |
+          set -euo pipefail
+          go install sigs.k8s.io/kind@v0.27.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/titan-tools"
+          cd "$RUNNER_TEMP/titan-tools"
+          base=https://dl.k8s.io/release/v1.32.2/bin/linux/amd64
+          curl --fail --silent --show-error --location --retry 3 "$base/kubectl" -o kubectl
+          curl --fail --silent --show-error --location --retry 3 "$base/kubectl.sha256" -o kubectl.sha256
+          echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+          chmod +x kubectl
+          echo "$RUNNER_TEMP/titan-tools" >> "$GITHUB_PATH"
+      - name: Create isolated kind cluster and load workload
+        run: make kind-up
+      - name: Execute actual Kubernetes Service rollback drill
+        run: make kind-demo
+      - name: Publish evidence in run summary
+        run: |
+          echo '### Kubernetes release drill' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/kind-release-evidence.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Inspect lab status on failure
+        if: failure()
+        run: make kind-status || true
+      - name: Clean up runner's local cluster
+        if: always()
+        run: |
+          if command -v kind >/dev/null && kind get clusters | grep -qx titan-release; then
+            kind delete cluster --name titan-release
+          fi

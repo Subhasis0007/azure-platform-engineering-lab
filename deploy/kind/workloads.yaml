@@ -1,0 +1,286 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: titan-release
+  labels:
+    app.kubernetes.io/part-of: titan-release
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-blue
+  namespace: titan-release
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: titan-workload
+      track: blue
+  template:
+    metadata:
+      labels:
+        app: titan-workload
+        track: blue
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: workload
+          image: titan-workload:local
+          imagePullPolicy: Never
+          args: ["--revision", "blue", "--mode", "healthy"]
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-green
+  namespace: titan-release
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: titan-workload
+      track: green
+  template:
+    metadata:
+      labels:
+        app: titan-workload
+        track: green
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: workload
+          image: titan-workload:local
+          imagePullPolicy: Never
+          args: ["--revision", "green", "--mode", "latent-fault"]
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-red
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-workload
+      track: red
+  template:
+    metadata:
+      labels:
+        app: titan-workload
+        track: red
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: workload
+          image: titan-workload:local
+          imagePullPolicy: Never
+          args: ["--revision", "red", "--mode", "unready"]
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: titan-probe
+  namespace: titan-release
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: titan-workload
+      track: probe
+  template:
+    metadata:
+      labels:
+        app: titan-workload
+        track: probe
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: workload
+          image: titan-workload:local
+          imagePullPolicy: Never
+          args: ["--revision", "probe", "--mode", "healthy"]
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-stable
+  namespace: titan-release
+spec:
+  type: ClusterIP
+  selector:
+    app: titan-workload
+    track: blue
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-blue-preview
+  namespace: titan-release
+spec:
+  type: ClusterIP
+  selector:
+    app: titan-workload
+    track: blue
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-green-preview
+  namespace: titan-release
+spec:
+  type: ClusterIP
+  selector:
+    app: titan-workload
+    track: green
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: titan-red-preview
+  namespace: titan-release
+spec:
+  type: ClusterIP
+  selector:
+    app: titan-workload
+    track: red
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
