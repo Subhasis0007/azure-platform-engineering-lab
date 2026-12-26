@@ -79,6 +79,10 @@ Only remove the lab when you are done, with `kind delete cluster --name titan-re
 
 **Verification status:** the Python drill and tests are verified locally. Kubernetes, Docker and Prometheus execution require their tools; do not label this cluster path as tested until its own drill passes.
 
+## Continuous verification
+
+The GitHub Actions workflow runs local unit/integration checks plus the separate kind cluster release drill on pull requests and main pushes. It uses read-only repository permissions, a pinned checkout action, a pinned kind build and a checksum-verified kubectl binary. Both jobs write evidence to their run summaries; a green local job does not imply a green cluster job.
+
 ## Roadmap and exit criteria
 
 | Milestone | Deliverable | Exit criterion |
